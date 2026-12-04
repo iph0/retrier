@@ -1,4 +1,3 @@
-// Package retrier for retry any operations by timer.
 package retrier
 
 import (
