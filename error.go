@@ -14,6 +14,7 @@ func NewError(err error, fatal bool) *Error {
 	}
 }
 
+// Error method implements the error interface.
 func (e *Error) Error() string {
 	return e.err.Error()
 }
@@ -21,4 +22,9 @@ func (e *Error) Error() string {
 // IsFatal method checks if the error is fatal.
 func (e *Error) IsFatal() bool {
 	return e.fatal
+}
+
+// Unwrap method return underling error.
+func (e *Error) Unwrap() error {
+	return e.err
 }

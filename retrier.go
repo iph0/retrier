@@ -2,6 +2,7 @@ package retrier
 
 import (
 	"context"
+	"errors"
 	"math/rand"
 	"sync"
 	"time"
@@ -46,7 +47,7 @@ func New(config Config) *Retrier {
 // Do function executes an operation and retry it if operation was failed.
 func (r *Retrier) Do(ctx context.Context, f func(ctx context.Context) *Error) error {
 	if r.isStopped() {
-		panic("calling method Do() on stopped retrier")
+		panic(errors.New("calling method Do() on stopped retrier"))
 	}
 
 	attempts := 0
@@ -67,7 +68,7 @@ func (r *Retrier) Do(ctx context.Context, f func(ctx context.Context) *Error) er
 			(r.config.MaxAttempts > 0 && attempts >= r.config.MaxAttempts) ||
 			r.isStopped() {
 
-			return err.err
+			return err
 		}
 
 		interval := r.getNextInterval(attempts)
@@ -76,10 +77,10 @@ func (r *Retrier) Do(ctx context.Context, f func(ctx context.Context) *Error) er
 		select {
 		case <-r.stop:
 			t.Stop()
-			return err.err
+			return err
 		case <-ctx.Done():
 			t.Stop()
-			return err.err
+			return err
 		case <-t.C:
 		}
 	}
