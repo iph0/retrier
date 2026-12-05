@@ -48,24 +48,45 @@ func TestDo(t *testing.T) {
 	tests := []struct {
 		name             string
 		maxAttempts      int
+		attempts         int
 		retryPolicy      []time.Duration
 		endsSuccessfully bool
 		returnFatalError bool
 		err              error
 	}{
 		{
-			name:             "retries untill success",
+			name:             "retries untill success (after first attempt)",
 			maxAttempts:      3,
+			attempts:         1,
 			retryPolicy:      []time.Duration{defaultInterval},
 			endsSuccessfully: true,
+			err:              errors.New("foo error"),
 		},
 		{
-			name:             "retries untill fatal error",
+			name:             "retries untill success (after second attempt)",
 			maxAttempts:      3,
+			attempts:         2,
+			retryPolicy:      []time.Duration{defaultInterval},
+			endsSuccessfully: true,
+			err:              errors.New("foo error"),
+		},
+		{
+			name:             "retries untill fatal error (after first attempt)",
+			maxAttempts:      3,
+			attempts:         1,
 			retryPolicy:      []time.Duration{defaultInterval},
 			endsSuccessfully: false,
 			returnFatalError: true,
-			err:              errors.New("foo error"),
+			err:              errors.New("bar error"),
+		},
+		{
+			name:             "retries untill fatal error (after second attempt)",
+			maxAttempts:      3,
+			attempts:         2,
+			retryPolicy:      []time.Duration{defaultInterval},
+			endsSuccessfully: false,
+			returnFatalError: true,
+			err:              errors.New("bar error"),
 		},
 		{
 			name:             "retries until maximum attempts",
@@ -73,7 +94,7 @@ func TestDo(t *testing.T) {
 			retryPolicy:      []time.Duration{defaultInterval},
 			endsSuccessfully: false,
 			returnFatalError: false,
-			err:              errors.New("bar error"),
+			err:              errors.New("coo error"),
 		},
 	}
 
@@ -94,12 +115,14 @@ func TestDo(t *testing.T) {
 					func(ctx context.Context) *retrier.Error {
 						attemptsCnt++
 
-						if test.endsSuccessfully {
-							return nil
-						}
+						if attemptsCnt >= test.attempts {
+							if test.endsSuccessfully {
+								return nil
+							}
 
-						if test.returnFatalError {
-							return retrier.NewError(test.err, true)
+							if test.returnFatalError {
+								return retrier.NewError(test.err, true)
+							}
 						}
 
 						return retrier.NewError(test.err, false)
@@ -107,7 +130,7 @@ func TestDo(t *testing.T) {
 				)
 
 				if test.endsSuccessfully {
-					assert.Equal(t, attemptsCnt, 1)
+					assert.Equal(t, test.attempts, attemptsCnt)
 					assert.Nil(t, err)
 				} else {
 					var retrErr *retrier.Error
@@ -116,10 +139,10 @@ func TestDo(t *testing.T) {
 						assert.ErrorIs(t, retrErr.Unwrap(), test.err)
 
 						if test.returnFatalError {
-							assert.Equal(t, attemptsCnt, 1)
+							assert.Equal(t, test.attempts, attemptsCnt)
 							assert.True(t, retrErr.IsFatal())
 						} else {
-							assert.Equal(t, attemptsCnt, test.maxAttempts)
+							assert.Equal(t, test.maxAttempts, attemptsCnt)
 							assert.True(t, !retrErr.IsFatal())
 						}
 					}
@@ -134,20 +157,24 @@ func TestCancelContext(t *testing.T) {
 		func(t *testing.T) {
 			maxAttempts := 10
 			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
 
 			retr := retrier.New(
 				retrier.Config{
 					MaxAttempts: maxAttempts,
-					RetryPolicy: []time.Duration{defaultInterval},
+					RetryPolicy: []time.Duration{time.Hour},
 				},
 			)
 
 			attemptsCnt := 0
+			done := make(chan struct{})
 
 			var wg sync.WaitGroup
 
 			wg.Go(
 				func() {
+					defer close(done)
+
 					err := retr.Do(ctx,
 						func(ctx context.Context) *retrier.Error {
 							attemptsCnt++
@@ -158,14 +185,22 @@ func TestCancelContext(t *testing.T) {
 					)
 
 					assert.NotNil(t, err)
-					assert.Less(t, attemptsCnt, maxAttempts)
 				},
 			)
 
-			synctest.Sleep(defaultInterval)
+			synctest.Wait()
 			cancel()
+			synctest.Wait()
+
+			select {
+			case <-done:
+			default:
+				t.Error("Do did not finish immediately after context cancellation")
+			}
 
 			wg.Wait()
+
+			assert.Equal(t, 1, attemptsCnt, "unexpected attempts after context cancellation")
 		},
 	)
 }
@@ -179,16 +214,19 @@ func TestStop(t *testing.T) {
 			retr := retrier.New(
 				retrier.Config{
 					MaxAttempts: maxAttempts,
-					RetryPolicy: []time.Duration{defaultInterval},
+					RetryPolicy: []time.Duration{time.Hour},
 				},
 			)
 
 			attemptsCnt := 0
+			done := make(chan struct{})
 
 			var wg sync.WaitGroup
 
 			wg.Go(
 				func() {
+					defer close(done)
+
 					err := retr.Do(ctx,
 						func(ctx context.Context) *retrier.Error {
 							attemptsCnt++
@@ -199,12 +237,18 @@ func TestStop(t *testing.T) {
 					)
 
 					assert.NotNil(t, err)
-					assert.Less(t, attemptsCnt, maxAttempts)
 				},
 			)
 
-			synctest.Sleep(defaultInterval)
+			synctest.Wait()
 			retr.Stop()
+			synctest.Wait()
+
+			select {
+			case <-done:
+			default:
+				t.Error("Do did not finish immediately after Stop")
+			}
 
 			assert.PanicsWithError(t, "calling method Do() on stopped retrier",
 				func() {
@@ -217,6 +261,8 @@ func TestStop(t *testing.T) {
 			)
 
 			wg.Wait()
+
+			assert.Equal(t, 1, attemptsCnt, "unexpected attempts after Stop")
 		},
 	)
 }
