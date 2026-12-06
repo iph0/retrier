@@ -143,7 +143,7 @@ func TestDo(t *testing.T) {
 							assert.True(t, retrErr.IsFatal())
 						} else {
 							assert.Equal(t, test.maxAttempts, attemptsCnt)
-							assert.True(t, !retrErr.IsFatal())
+							assert.False(t, retrErr.IsFatal())
 						}
 					}
 				}
