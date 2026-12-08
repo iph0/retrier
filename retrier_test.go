@@ -195,7 +195,7 @@ func TestCancelContext(t *testing.T) {
 			select {
 			case <-done:
 			default:
-				t.Error("Do did not finish immediately after context cancellation")
+				t.Error("Did not finish immediately after context cancellation")
 			}
 
 			wg.Wait()
